@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import os
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .config import Settings
-from .demo_page import PAGE
 from .errors import BridgeError, ForwardError
 from .fhir_client import FHIR_JSON, FhirClient
 from .mllp import decode_payload
@@ -49,10 +51,18 @@ def create_app(settings: Settings | None = None, fhir_client: FhirClient | None 
     )
     metrics: Counter[str] = Counter()
 
-    @app.get("/", include_in_schema=False)
-    async def demo_page() -> HTMLResponse:
+    # Browser demo (web/index.html, styles.css, app.js). WEB_DIR overrides; default web/ in the cwd.
+    web_dir = Path(os.environ.get("WEB_DIR", "web"))
+    if web_dir.is_dir():
+        app.mount("/web", StaticFiles(directory=web_dir), name="web")
+
+    @app.get("/", include_in_schema=False, response_model=None)
+    async def demo_page() -> FileResponse | JSONResponse:
         """Browser demo: pick a sample message and see the FHIR Bundle it becomes."""
-        return HTMLResponse(PAGE)
+        index = web_dir / "index.html"
+        if not index.is_file():
+            return operation_outcome(404, "not-found", "Demo frontend not found")
+        return FileResponse(index)
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
