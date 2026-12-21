@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY hl7fhir ./hl7fhir
+COPY web ./web
 RUN pip install .
 
 # Run as an unprivileged user

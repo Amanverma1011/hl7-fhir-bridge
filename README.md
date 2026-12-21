@@ -1,5 +1,7 @@
 # HL7 v2 → FHIR R4 Bridge
 
+**Live demo → https://hl7-fhir-bridge.onrender.com/** (browser frontend in [`web/`](web/): `index.html`, `styles.css`, `app.js`; API docs at `/docs`). Free hosting: the first load after a quiet spell can take about a minute.
+
 [![CI](https://github.com/Amanverma1011/hl7-fhir-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Amanverma1011/hl7-fhir-bridge/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![FHIR](https://img.shields.io/badge/FHIR-R4-orange)
