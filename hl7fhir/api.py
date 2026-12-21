@@ -8,10 +8,11 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import __version__
 from .config import Settings
+from .demo_page import PAGE
 from .errors import BridgeError, ForwardError
 from .fhir_client import FHIR_JSON, FhirClient
 from .mllp import decode_payload
@@ -47,6 +48,11 @@ def create_app(settings: Settings | None = None, fhir_client: FhirClient | None 
         lifespan=lifespan,
     )
     metrics: Counter[str] = Counter()
+
+    @app.get("/", include_in_schema=False)
+    async def demo_page() -> HTMLResponse:
+        """Browser demo: pick a sample message and see the FHIR Bundle it becomes."""
+        return HTMLResponse(PAGE)
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
