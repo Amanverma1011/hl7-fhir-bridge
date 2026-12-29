@@ -1,3 +1,10 @@
+"""Tests of laboratory results to FHIR.
+
+Created On 5 November 2026
+"""
+
+from decimal import Decimal
+
 import pytest
 from conftest import msh
 
@@ -14,7 +21,7 @@ def test_reports_group_their_observations(sample, settings, of_type):
     lipid, troponin = of_type(bundle, "DiagnosticReport")
     assert lipid["status"] == "final"
     assert lipid["code"]["coding"][0]["code"] == "57698-3"
-    assert lipid["identifier"][0]["value"] == "FIL9981"
+    assert lipid["identifier"][0]["value"] == "FIL9981-57698-3"
     assert lipid["category"][0]["coding"][0]["code"] == "CH"
     assert lipid["effectiveDateTime"] == "2026-11-05T09:00:00+05:30"
     assert lipid["issued"] == "2026-11-05T10:10:00+05:30"
@@ -24,7 +31,7 @@ def test_reports_group_their_observations(sample, settings, of_type):
 
     urls = {e["resource"]["identifier"][0]["value"]: e["fullUrl"]
             for e in bundle["entry"] if e["resource"]["resourceType"] == "Observation"}
-    assert troponin["result"] == [{"reference": urls["FIL9982-10839-9"]}]
+    assert troponin["result"] == [{"reference": urls["FIL9982-10839-9-10839-9"]}]
 
 
 def test_numeric_results(sample, settings, of_type):
@@ -42,10 +49,10 @@ def test_numeric_results(sample, settings, of_type):
     assert obs["2571-8"]["interpretation"][0]["coding"][0]["code"] == "N"
 
     trop = obs["10839-9"]
-    assert trop["valueQuantity"]["value"] == 2.31
+    assert trop["valueQuantity"]["value"] == Decimal("2.31")
     assert trop["interpretation"][0]["coding"][0]["display"] == "Critical high"
     assert trop["referenceRange"][0]["low"]["value"] == 0.0
-    assert trop["referenceRange"][0]["high"]["value"] == 0.04
+    assert trop["referenceRange"][0]["high"]["value"] == Decimal("0.04")
     assert trop["note"] == [{"text": "Critical value phoned to Dr. Rao at 10:12 and read back."}]
 
 

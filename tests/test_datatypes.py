@@ -1,6 +1,14 @@
+"""Tests of HL7 data types.
+
+Created On 5 November 2026
+"""
+
+from decimal import Decimal
+
 import pytest
 
 from hl7fhir import datatypes as dt
+from hl7fhir import people
 
 
 def comps(text: str) -> list[list[str]]:
@@ -41,7 +49,7 @@ def test_date_and_instant():
 @pytest.mark.parametrize(("raw", "expected"), [("245", 245), ("2.31", 2.31), ("0.00", 0.0), ("-4", -4),
                                                ("abc", None), ("", None), ("NaN", None)])
 def test_parse_number(raw, expected):
-    assert dt.parse_number(raw) == expected
+    assert dt.parse_number(raw) == (None if expected is None else Decimal(str(expected)))
 
 
 def test_codeable_concept_with_alternate_coding():
@@ -67,23 +75,23 @@ def test_identifier_systems():
 
 
 def test_human_name():
-    name = dt.human_name(comps("Sharma^Priya^K^Jr^Ms.^MD^L"))
+    name = people.human_name(comps("Sharma^Priya^K^Jr^Ms.^MD^L"))
     assert name == {"use": "official", "family": "Sharma", "given": ["Priya", "K"], "prefix": ["Ms."],
                     "suffix": ["Jr", "MD"]}
-    assert dt.human_name(comps("")) is None
+    assert people.human_name(comps("")) is None
 
 
 def test_address():
-    addr = dt.address(comps("12 MG Road^Apt 4B^Bengaluru^KA^560001^IND^H"))
+    addr = people.address(comps("12 MG Road^Apt 4B^Bengaluru^KA^560001^IND^H"))
     assert addr == {"use": "home", "line": ["12 MG Road", "Apt 4B"], "city": "Bengaluru", "state": "KA",
                     "postalCode": "560001", "country": "IND"}
 
 
 def test_telecom():
-    assert dt.telecom(comps("^PRN^PH^^91^80^41234567")) == {"system": "phone", "value": "+91 80 41234567",
+    assert people.telecom(comps("^PRN^PH^^91^80^41234567")) == {"system": "phone", "value": "+91 80 41234567",
                                                              "use": "home"}
-    assert dt.telecom(comps("^NET^Internet^a@b.org")) == {"system": "email", "value": "a@b.org"}
-    assert dt.telecom(comps("555-1234^^CP"))["use"] == "mobile"
-    assert dt.telecom(comps("555-1234"), default_use="work") == {"system": "phone", "value": "555-1234",
+    assert people.telecom(comps("^NET^Internet^a@b.org")) == {"system": "email", "value": "a@b.org"}
+    assert people.telecom(comps("555-1234^^CP"))["use"] == "mobile"
+    assert people.telecom(comps("555-1234"), default_use="work") == {"system": "phone", "value": "555-1234",
                                                                   "use": "work"}
-    assert dt.telecom(comps("")) is None
+    assert people.telecom(comps("")) is None
