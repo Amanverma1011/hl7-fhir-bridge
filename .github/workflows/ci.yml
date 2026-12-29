@@ -1,9 +1,17 @@
+# Continuous integration: lint, types, tests, image
+# Created On 5 November 2026
+
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1"  # known vulnerabilities appear without a commit
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -11,6 +19,14 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+    services:
+      db:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:test@localhost/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,12 +34,34 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - run: ruff check .
+      - run: mypy
       - run: pytest -q
+      - run: pip-audit --require-hashes --disable-pip -r requirements.lock
 
-  docker:
+  stack:
     runs-on: ubuntu-latest
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t hl7-fhir-bridge .
-      - run: docker run --rm hl7-fhir-bridge hl7fhir --help
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Production without settings must not start
+        run: |
+          docker build -t hl7-fhir-bridge .
+          if docker run --rm hl7-fhir-bridge; then echo "it started"; exit 1; fi
+      - name: The public demo needs no other setting than development
+        run: |
+          docker run --detach --name demo --publish 10000:10000 -e PORT=10000 -e ENVIRONMENT=development hl7-fhir-bridge
+          curl -fsS --retry 15 --retry-delay 1 --retry-all-errors http://localhost:10000/readyz || { docker logs demo; exit 1; }
+          curl -fsS http://localhost:10000/ | grep -q '<html'
+          curl -fsS http://localhost:10000/convert -H 'content-type: text/plain' \
+            --data-binary @samples/adt_a01.hl7 | grep -q '"Patient"'
+          docker rm --force demo
+      - run: docker compose up --build --detach
+      - name: Messages reach a real FHIR server undamaged
+        run: |
+          pip install -e ".[dev]"
+          FHIR_URL=http://localhost:8080/fhir pytest -q tests/test_real_server.py
+      - if: failure()
+        run: docker compose logs --tail 80 api mllp worker

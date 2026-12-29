@@ -1,4 +1,7 @@
-"""Build HL7 v2 acknowledgement (ACK) messages in original acknowledgement mode."""
+"""Build HL7 v2 acknowledgement (ACK) messages in original acknowledgement mode.
+
+Created On 5 November 2026
+"""
 
 from __future__ import annotations
 
@@ -42,7 +45,7 @@ def build_ack(
     ]
     segments = [
         d.field.join(msh_fields),
-        d.field.join(["MSA", code, message.control_id if message else "", escape(text, d)]),
+        d.field.join(["MSA", code, field(10), escape(text, d)]),
     ]
     if code != "AA":
         err_code = error_code or "207"

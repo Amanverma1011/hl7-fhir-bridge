@@ -1,18 +1,22 @@
-FROM python:3.12-slim
+# Production image
+# Created On 5 November 2026
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
-
-WORKDIR /app
-COPY pyproject.toml README.md LICENSE ./
+FROM python:3.13-slim AS build
+WORKDIR /src
+COPY requirements.lock pyproject.toml README.md LICENSE ./
+RUN python -m venv /venv && /venv/bin/pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY hl7fhir ./hl7fhir
-COPY web ./web
-RUN pip install .
+RUN /venv/bin/pip install --no-cache-dir --no-deps .
 
-# Run as an unprivileged user
-RUN useradd --create-home --uid 10001 bridge
-USER bridge
-
-EXPOSE 8000 2575
-CMD ["hl7fhir", "serve-api", "--host", "0.0.0.0", "--port", "8000"]
+FROM python:3.13-slim
+# production refuses to start with unsafe or missing settings; see .env.example.
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/venv/bin:$PATH \
+    ENVIRONMENT=production HOST=0.0.0.0 PORT=8000 MLLP_HOST=0.0.0.0 METRICS_PORT=9090
+COPY --from=build /venv /venv
+# the only folder the service may write to. a demo without DATABASE_URL keeps its sqlite file here.
+RUN useradd --system --uid 10001 bridge && install -d -o 10001 /data
+USER 10001
+WORKDIR /data
+EXPOSE 8000 2575 9090
+# one image, three processes: serve-api, serve-mllp, worker.
+CMD ["hl7fhir", "serve-api"]

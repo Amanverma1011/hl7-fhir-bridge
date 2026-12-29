@@ -1,6 +1,8 @@
 """Error types. Each carries the HL7 ACK code, HL7 table 0357 error code and FHIR issue code it maps to.
 
 Error messages never include patient data, so they are safe to log and to return in ACKs.
+
+Created On 5 November 2026
 """
 
 from __future__ import annotations
@@ -17,8 +19,10 @@ class BridgeError(Exception):
         super().__init__(message)
         if error_code:
             self.error_code = error_code
-        # Set by the converter when the message parsed, so an ACK can still echo MSH values.
+        # set by the converter when the message parsed, so an ack can still echo msh values.
         self.hl7_message: Any = None
+        # what the fhir server said. may contain patient data, unlike the message.
+        self.detail: str | None = None
 
 
 class HL7ParseError(BridgeError):
@@ -45,12 +49,16 @@ class MappingError(BridgeError):
     issue_code = "required"
 
 
-class ForwardError(BridgeError):
-    """The FHIR server could not be reached or rejected the bundle. Senders should retry."""
+class TemporaryError(BridgeError):
+    """Nothing is wrong with the message. Try again later."""
 
-    ack_code = "AE"
-    error_code = "207"
     issue_code = "transient"
+
+
+class DeliveryError(BridgeError):
+    """The FHIR server will never accept this message. Somebody has to look at it."""
+
+    issue_code = "processing"
 
 
 HL7_ERROR_TEXT = {
@@ -59,5 +67,6 @@ HL7_ERROR_TEXT = {
     "102": "Data type error",
     "200": "Unsupported message type",
     "201": "Unsupported event code",
+    "202": "Unsupported processing id",
     "207": "Application internal error",
 }

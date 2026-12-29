@@ -1,35 +1,54 @@
-# Full local stack: HAPI FHIR server + bridge REST API + bridge MLLP listener.
+# Local stack for development
+# Created On 5 November 2026
+
+# everything on one computer, for development: made-up data only, no tls, no login.
 #   docker compose up --build
-#   FHIR server:  http://localhost:8080/fhir
-#   Bridge API:   http://localhost:8000/docs
-#   MLLP:         localhost:2575
+#   demo page and api:  http://localhost:8000
+#   mllp:               localhost:2575
+#   fhir server:        http://localhost:8080/fhir
+x-bridge: &bridge
+  build: .
+  environment: &env
+    ENVIRONMENT: development
+    DATABASE_URL: postgresql+psycopg://bridge:bridge@db/bridge
+    FHIR_SERVER_URL: http://fhir:8080/fhir
+    DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Asia/Kolkata}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+
 services:
+  api:
+    <<: *bridge
+    command: ["hl7fhir", "serve-api"]
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
+      interval: 5s
+      retries: 20
+  mllp:
+    <<: *bridge
+    command: ["hl7fhir", "serve-mllp"]
+    ports: ["127.0.0.1:2575:2575"]
+  worker:
+    <<: *bridge
+    command: ["hl7fhir", "worker"]
+  migrate:
+    build: .
+    command: ["hl7fhir", "migrate"]
+    environment: *env
+    depends_on:
+      db: { condition: service_healthy }
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: bridge, POSTGRES_PASSWORD: bridge, POSTGRES_DB: bridge }
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "bridge"], interval: 2s, retries: 20 }
+    volumes: ["db:/var/lib/postgresql/data"]
   fhir:
     image: hapiproject/hapi:v7.4.0
-    ports:
-      - "8080:8080"
-
-  bridge-api:
-    build: .
-    environment:
-      FHIR_SERVER_URL: http://fhir:8080/fhir
-      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-+05:30}
-      IDENTIFIER_SYSTEM_BASE: ${IDENTIFIER_SYSTEM_BASE:-http://hospital.example.org/identifiers}
-    ports:
-      - "8000:8000"
-    depends_on:
-      - fhir
-
-  bridge-mllp:
-    build: .
-    command: ["hl7fhir", "serve-mllp"]
-    environment:
-      FHIR_SERVER_URL: http://fhir:8080/fhir
-      MLLP_HOST: 0.0.0.0
-      MLLP_PORT: "2575"
-      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-+05:30}
-      IDENTIFIER_SYSTEM_BASE: ${IDENTIFIER_SYSTEM_BASE:-http://hospital.example.org/identifiers}
-    ports:
-      - "2575:2575"
-    depends_on:
-      - fhir
+    ports: ["127.0.0.1:8080:8080"]
+volumes:
+  db:

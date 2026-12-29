@@ -1,0 +1,23 @@
+<!doctype html>
+<!--
+  Demo page
+  Created On 29 December 2026
+-->
+
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HL7 v2 to FHIR R4 Bridge - Live demo</title>
+<link rel="stylesheet" href="/web/styles.css"></head><body>
+<header><h1>HL7 v2 to FHIR R4 Bridge</h1>
+<p>Hospital systems still send HL7 v2 messages; modern health apps expect FHIR. Pick a sample or paste your own message and convert it. <a href="/docs">API docs</a></p>
+<p class="lead">Use made-up messages only. Nothing you enter is stored.</p></header>
+<main>
+<section class="card"><h2>HL7 v2 message</h2>
+<div class="row"><button class="sec" data-s="adt_a01">ADT^A01 admission</button><button class="sec" data-s="adt_a03">ADT^A03 discharge</button><button class="sec" data-s="oru_r01">ORU^R01 lab results</button></div>
+<textarea id="msg" spellcheck="false"></textarea>
+<div class="row gap"><button id="go">Convert to FHIR</button><span id="st"></span></div></section>
+<section class="card"><h2>FHIR R4 transaction Bundle</h2>
+<table><thead><tr><th>Resource</th><th>Summary</th><th>Request</th></tr></thead><tbody id="res"><tr><td colspan="3" class="empty">Convert a message to see the resources.</td></tr></tbody></table>
+<pre id="json"></pre></section>
+</main>
+<footer>Built by Aman Verma · <a href="https://github.com/Amanverma1011/hl7-fhir-bridge">Source on GitHub</a></footer>
+<script src="/web/app.js"></script></body></html>

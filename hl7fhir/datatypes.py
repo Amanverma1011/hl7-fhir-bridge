@@ -1,18 +1,23 @@
-"""Conversions from HL7 v2 data types (TS, CE/CWE, CX, XPN, XAD, XTN, NM) to FHIR R4 data types."""
+"""Conversions from HL7 v2 data types (TS, CE/CWE, CX, XPN, XAD, XTN, NM) to FHIR R4 data types.
+
+Created On 5 November 2026
+"""
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from .parser import Components, pick
+from .parser import Components, pick, pick_text
 
 V2_TABLE = "http://terminology.hl7.org/CodeSystem/v2-{table}"
 UCUM = "http://unitsofmeasure.org"
 
-# Coding-system names seen in CE/CWE component 3 (HL7 table 0396) → FHIR canonical URIs.
+# coding-system names seen in ce/cwe component 3 (hl7 table 0396) → fhir canonical uris.
 CODE_SYSTEMS = {
     "LN": "http://loinc.org",
     "LOINC": "http://loinc.org",
@@ -37,9 +42,32 @@ _TS = re.compile(
     r"^(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:\.(\d{1,6}))?([+-]\d{4})?$"
 )
 _OID = re.compile(r"^[0-2](\.\d+)+$")
+_OFFSET = re.compile(r"Z|[+-](0\d|1[0-4]):[0-5]\d")
 
 
 # ----------------------------------------------------------------------------- dates
+
+
+def check_timezone(name: str) -> None:
+    if not _OFFSET.fullmatch(name):
+        try:
+            ZoneInfo(name)
+        except (KeyError, ValueError, OSError):
+            raise ValueError("DEFAULT_TIMEZONE must look like +05:30, Z or Asia/Kolkata") from None
+
+
+def _offset(zone: str, moment: datetime) -> str:
+    """The offset of a zone at that moment, so summer time is right."""
+    if _OFFSET.fullmatch(zone):
+        return zone
+    text = moment.replace(tzinfo=ZoneInfo(zone)).strftime("%z")
+    return f"{text[:3]}:{text[3:5]}"
+
+
+def message_timezone(msh7: str, default: str) -> str:
+    """HL7: an offset in MSH-7 holds for every time in the message that has none."""
+    m = _TS.match(msh7.strip()) if msh7 else None
+    return f"{m.group(8)[:3]}:{m.group(8)[3:]}" if m and m.group(8) and to_fhir_datetime(msh7) else default
 
 
 def to_fhir_datetime(value: str, default_tz: str = "+00:00") -> str | None:
@@ -49,7 +77,8 @@ def to_fhir_datetime(value: str, default_tz: str = "+00:00") -> str | None:
         return None
     year, month, day, hour, minute, second, frac, tz = m.groups()
     try:
-        datetime(int(year), int(month or 1), int(day or 1), int(hour or 0), int(minute or 0), int(second or 0))
+        moment = datetime(
+            int(year), int(month or 1), int(day or 1), int(hour or 0), int(minute or 0), int(second or 0))
     except ValueError:
         return None
     if tz and not (0 <= int(tz[1:3]) <= 14 and 0 <= int(tz[3:5]) <= 59):
@@ -64,7 +93,7 @@ def to_fhir_datetime(value: str, default_tz: str = "+00:00") -> str | None:
     out = f"{date}T{hour}:{minute or '00'}:{second or '00'}"
     if frac and second:
         out += f".{frac}"
-    return out + (f"{tz[:3]}:{tz[3:]}" if tz else default_tz)
+    return out + (f"{tz[:3]}:{tz[3:]}" if tz else _offset(default_tz, moment))
 
 
 def to_fhir_date(value: str) -> str | None:
@@ -88,23 +117,24 @@ def to_fhir_time(value: str) -> str | None:
 # ----------------------------------------------------------------------------- numbers
 
 
-def parse_number(raw: str) -> int | float | None:
-    try:
-        number = Decimal(raw.strip())
-    except (InvalidOperation, AttributeError):
-        return None
-    if not number.is_finite():
-        return None
-    if number == number.to_integral_value() and "." not in raw and "e" not in raw.lower():
-        return int(number)
-    return float(number)
+def parse_number(raw: str | None) -> Decimal | None:
+    """HL7 NM. Decimal keeps the precision the laboratory reported."""
+    raw = (raw or "").strip()
+    return Decimal(raw) if re.fullmatch(r"[+-]?([0-9]{1,30}\.?[0-9]{0,30}|\.[0-9]{1,30})", raw) else None
 
 
 # ----------------------------------------------------------------------------- codes
 
 
 def slug(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "local"
+    """A short name for use in an address. Text it cannot show gets a fingerprint, so that two
+    different texts never become the same name."""
+    short = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    if not value.strip():
+        return "local"
+    if re.search(r"[^\x00-\x7f]", value) or not short:
+        short = f"{short}-{hashlib.sha256(value.encode()).hexdigest()[:12]}".strip("-")
+    return short
 
 
 def code_system_uri(name: str) -> str | None:
@@ -139,9 +169,9 @@ def codeable_concept(comps: Components) -> dict[str, Any] | None:
     codings = [
         c
         for offset in (0, 3)
-        if (c := coding(pick(comps, 1 + offset), pick(comps, 2 + offset), pick(comps, 3 + offset)))
+        if (c := coding(pick(comps, 1 + offset), pick_text(comps, 2 + offset), pick(comps, 3 + offset)))
     ]
-    text = pick(comps, 2) or pick(comps, 5)
+    text = pick_text(comps, 2) or pick_text(comps, 5)
     if not codings and not text:
         return None
     concept: dict[str, Any] = {}
@@ -174,92 +204,24 @@ def identifier_system(namespace: str, universal_id: str, universal_type: str, ba
     return f"{base}/{kind}"
 
 
-def identifier(comps: Components, base: str, kind: str = "id") -> dict[str, Any] | None:
+def has_authority(comps: Components) -> bool:
+    """Does a CX say who gave the number? Without it, two hospitals may both mean their own "1001"."""
+    return bool(pick(comps, 4, 1) or pick(comps, 4, 2))
+
+
+def identifier(comps: Components, base: str, kind: str = "id", authority: str = "") -> dict[str, Any] | None:
     """CX: id^check digit^check scheme^assigning authority (HD)^identifier type code."""
     value = pick(comps, 1)
     if not value:
         return None
     type_code = pick(comps, 5).upper()
     system = identifier_system(
-        pick(comps, 4, 1), pick(comps, 4, 2), pick(comps, 4, 3), base, slug(type_code) if type_code else kind
+        pick(comps, 4, 1) or authority, pick(comps, 4, 2), pick(comps, 4, 3), base,
+        slug(type_code) if type_code else kind,
     )
     result: dict[str, Any] = {}
     if type_code:
         result["type"] = v2_concept("0203", type_code)
     result["system"] = system
     result["value"] = value
-    return result
-
-
-# ----------------------------------------------------------------------------- people
-
-_NAME_USE = {"L": "official", "D": "usual", "M": "maiden", "N": "nickname", "S": "anonymous"}
-
-
-def human_name(comps: Components) -> dict[str, Any] | None:
-    """XPN: family^given^middle^suffix^prefix^degree^name type."""
-    family = pick(comps, 1)
-    given = [g for g in (pick(comps, 2), pick(comps, 3)) if g]
-    suffix, prefix, degree = pick(comps, 4), pick(comps, 5), pick(comps, 6)
-    if not family and not given:
-        return None
-    name: dict[str, Any] = {}
-    if use := _NAME_USE.get(pick(comps, 7).upper()):
-        name["use"] = use
-    if family:
-        name["family"] = family
-    if given:
-        name["given"] = given
-    if prefix:
-        name["prefix"] = [prefix]
-    if suffixes := [s for s in (suffix, degree) if s]:
-        name["suffix"] = suffixes
-    return name
-
-
-_ADDRESS_USE = {"H": ("home", None), "B": ("work", None), "O": ("work", None), "C": ("temp", None),
-                "BA": ("billing", None), "M": (None, "postal")}
-
-
-def address(comps: Components) -> dict[str, Any] | None:
-    """XAD: street^other designation^city^state^zip^country^address type."""
-    lines = [line for line in (pick(comps, 1), pick(comps, 2)) if line]
-    city, state, postal, country = pick(comps, 3), pick(comps, 4), pick(comps, 5), pick(comps, 6)
-    if not (lines or city or state or postal or country):
-        return None
-    use, kind = _ADDRESS_USE.get(pick(comps, 7).upper(), (None, None))
-    result: dict[str, Any] = {}
-    if use:
-        result["use"] = use
-    if kind:
-        result["type"] = kind
-    if lines:
-        result["line"] = lines
-    for key, value in (("city", city), ("state", state), ("postalCode", postal), ("country", country)):
-        if value:
-            result[key] = value
-    return result
-
-
-_TELECOM_USE = {"PRN": "home", "ORN": "home", "VHN": "home", "WPN": "work", "PRS": "mobile"}
-
-
-def telecom(comps: Components, default_use: str | None = None) -> dict[str, Any] | None:
-    """XTN: number^use code^equipment type^email^country^area^local number."""
-    use_code, equipment, email = pick(comps, 2).upper(), pick(comps, 3).upper(), pick(comps, 4)
-    if email or use_code == "NET" or equipment in ("INTERNET", "X.400"):
-        system, value = "email", email or pick(comps, 1)
-    else:
-        country, area, local = pick(comps, 5), pick(comps, 6), pick(comps, 7)
-        if local:
-            value = " ".join(p for p in (f"+{country}" if country else "", area, local) if p)
-        else:
-            value = pick(comps, 1)
-        system = {"FX": "fax", "BP": "pager"}.get(equipment, "phone")
-    if not value:
-        return None
-    result: dict[str, Any] = {"system": system, "value": value}
-    use = "mobile" if equipment == "CP" else _TELECOM_USE.get(use_code, default_use)
-    if use:
-        result["use"] = use
     return result

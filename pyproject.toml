@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hl7-fhir-bridge"
-version = "0.1.0"
+version = "0.2.0"
 description = "HL7 v2 to FHIR R4 integration engine: MLLP listener, REST API and CLI"
 readme = "README.md"
 license = "MIT"
@@ -14,17 +14,37 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "httpx>=0.27",
+    "simplejson>=3.19",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "cryptography>=43",
+    "prometheus-client>=0.20",
+    "python-dotenv>=1.0",
+    "tzdata",
 ]
 keywords = ["hl7", "fhir", "healthcare", "interoperability", "mllp", "integration-engine"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "pip-audit>=2.7"]
 
 [project.scripts]
 hl7fhir = "hl7fhir.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["hl7fhir*"]
+
+[tool.setuptools.package-data]
+hl7fhir = ["web/*"]
+
+[tool.mypy]
+packages = ["hl7fhir"]
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = "simplejson"
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
