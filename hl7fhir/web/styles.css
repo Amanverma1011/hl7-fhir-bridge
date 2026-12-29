@@ -1,0 +1,22 @@
+/*
+ *  Styles of the demo page
+ *  Created On 29 December 2026
+ */
+
+:root{--bg:#0b1220;--card:#131c2e;--line:#22304a;--txt:#e6edf7;--mut:#93a4bf;--acc:#f59e0b;--bad:#f87171;--ok:#34d399}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{padding:28px 20px 8px;max-width:1100px;margin:auto}h1{margin:0 0 6px;font-size:26px}header p{margin:0;color:var(--mut)}
+main{max-width:1100px;margin:auto;padding:16px 20px 40px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;min-width:0}
+.card h2{margin:0 0 8px;font-size:17px}
+button{background:var(--acc);color:#1d1300;border:0;border-radius:8px;padding:9px 14px;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--acc);border:1px solid var(--acc);padding:6px 10px;font-weight:500}
+textarea{width:100%;min-height:260px;background:#0e1626;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin-bottom:10px}td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:500}
+pre{background:#0e1626;border:1px solid var(--line);border-radius:10px;padding:10px;overflow:auto;font-size:12px;max-height:360px;margin:0}
+.ok{color:var(--ok)}.bad{color:var(--bad)}a{color:var(--acc)}footer{max-width:1100px;margin:auto;padding:0 20px 30px;color:var(--mut);font-size:13px}
+.lead{font-size:13px;margin-top:6px}.gap{margin-top:10px}.empty{color:var(--mut)}
+td:nth-child(2){overflow-wrap:anywhere}
+@media(max-width:400px){header,main{padding-left:12px;padding-right:12px}.card{padding:12px}table{font-size:12px}}
