@@ -25,5 +25,6 @@
 
 **Fixed: other**
 - The Docker image could not be built and the demo page was missing: `web/` was not in the repository.
+- The image could not start as a demo: its user had no folder for the SQLite file.
 - Training messages, and messages that do not say what they are (MSH-11), were accepted. The API had no login.
 - The demo page was wider than a small phone.

@@ -50,6 +50,14 @@ jobs:
         run: |
           docker build -t hl7-fhir-bridge .
           if docker run --rm hl7-fhir-bridge; then echo "it started"; exit 1; fi
+      - name: The public demo needs no other setting than development
+        run: |
+          docker run --detach --name demo --publish 10000:10000 -e PORT=10000 -e ENVIRONMENT=development hl7-fhir-bridge
+          curl -fsS --retry 15 --retry-delay 1 --retry-all-errors http://localhost:10000/readyz || { docker logs demo; exit 1; }
+          curl -fsS http://localhost:10000/ | grep -q '<html'
+          curl -fsS http://localhost:10000/convert -H 'content-type: text/plain' \
+            --data-binary @samples/adt_a01.hl7 | grep -q '"Patient"'
+          docker rm --force demo
       - run: docker compose up --build --detach
       - name: Messages reach a real FHIR server undamaged
         run: |

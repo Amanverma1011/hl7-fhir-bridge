@@ -13,8 +13,10 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/venv/bin:$PATH \
     ENVIRONMENT=production HOST=0.0.0.0 PORT=8000 MLLP_HOST=0.0.0.0 METRICS_PORT=9090
 COPY --from=build /venv /venv
-RUN useradd --system --uid 10001 bridge
+# the only folder the service may write to. a demo without DATABASE_URL keeps its sqlite file here.
+RUN useradd --system --uid 10001 bridge && install -d -o 10001 /data
 USER 10001
+WORKDIR /data
 EXPOSE 8000 2575 9090
 # one image, three processes: serve-api, serve-mllp, worker.
 CMD ["hl7fhir", "serve-api"]
