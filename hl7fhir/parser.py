@@ -2,6 +2,8 @@
 
 Fields are addressed with 1-based HL7 numbering, so ``pid.get(5, 2)`` is PID-5.2 (given name).
 For MSH, MSH-1 is the field separator and MSH-2 the encoding characters, as in the standard.
+
+Created On 5 November 2026
 """
 
 from __future__ import annotations
@@ -11,11 +13,10 @@ from dataclasses import dataclass
 
 from .errors import HL7ParseError
 
-# A parsed field repetition: a list of components, each a list of subcomponents.
+# a parsed field repetition: a list of components, each a list of subcomponents.
 Components = list[list[str]]
 
-_LINE_SPLIT = re.compile(r"\r\n|\n|\r")
-_SEGMENT_ID = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+_SEGMENT_ID = re.compile(r"[A-Z][A-Z0-9]{2}")
 _HL7_NULL = '""'
 
 
@@ -44,6 +45,8 @@ def unescape(value: str, d: Delimiters) -> str:
         "R": d.repetition,
         "E": d.escape,
         ".br": "\n",
+        ".sp": "\n",
+        ".ce": "\n",
         "H": "",  # highlight on/off: formatting only
         "N": "",
     }
@@ -63,7 +66,11 @@ def unescape(value: str, d: Delimiters) -> str:
             out.append(simple[seq])
         elif seq.startswith("X") and len(seq) > 1:
             try:
-                out.append(bytes.fromhex(seq[1:]).decode("latin-1"))
+                data = bytes.fromhex(seq[1:])
+                try:
+                    out.append(data.decode("utf-8"))
+                except UnicodeDecodeError:
+                    out.append(data.decode("latin-1"))
             except ValueError:
                 out.append(value[i : end + 1])
         else:
@@ -83,6 +90,15 @@ def escape(value: str, d: Delimiters) -> str:
     ):
         value = value.replace(char, f"{d.escape}{code}{d.escape}")
     return value.replace("\r", " ").replace("\n", f"{d.escape}.br{d.escape}")
+
+
+def pick_text(comps: Components, component: int) -> str:
+    """A component that is text for people. Many senders forget to escape "&", so everything after
+    it is kept instead of being taken for a subcomponent."""
+    if component < 1 or component > len(comps):
+        return ""
+    value = "&".join(comps[component - 1]).strip()
+    return "" if value == _HL7_NULL else value
 
 
 def pick(comps: Components, component: int = 1, subcomponent: int = 1) -> str:
@@ -125,6 +141,18 @@ class Segment:
     def components(self, n: int, repetition: int = 1) -> Components:
         reps = self.repetitions(n)
         return reps[repetition - 1] if 0 < repetition <= len(reps) else []
+
+    def is_null(self, n: int) -> bool:
+        """HL7 null (`""`): the sender asks to delete the value. An empty field means "no change"."""
+        return self.raw(n) == _HL7_NULL
+
+    def text(self, n: int) -> str:
+        """Free text, one line per repetition, with delimiters the sender forgot to escape."""
+        raw = self.raw(n)
+        if not raw or raw == _HL7_NULL:
+            return ""
+        parts = (unescape(rep, self.delimiters).strip() for rep in raw.split(self.delimiters.repetition))
+        return "\n".join(p for p in parts if p)
 
     def get(self, n: int, component: int = 1, subcomponent: int = 1, repetition: int = 1) -> str:
         return pick(self.components(n, repetition), component, subcomponent)
@@ -185,11 +213,13 @@ def parse(text: str) -> Message:
     d = Delimiters(field=fs, component=enc[0], repetition=enc[1], escape=enc[2], subcomponent=enc[3])
 
     segments: list[Segment] = []
-    for lineno, line in enumerate(_LINE_SPLIT.split(text), start=1):
+    # the standard ends segments with cr. then a lone lf is part of the text of a field.
+    text = text.replace("\r\n", "\r")
+    for lineno, line in enumerate(text.split("\r" if "\r" in text else "\n"), start=1):
         if not line.strip():
             continue
         name = line[:3]
-        if not _SEGMENT_ID.match(name) or (len(line) > 3 and line[3] != fs):
+        if not _SEGMENT_ID.fullmatch(name) or (len(line) > 3 and line[3] != fs):
             raise HL7ParseError(f"Invalid segment identifier on line {lineno}", error_code="100")
         if name == "MSH":
             if segments:
