@@ -1,6 +1,6 @@
 # HL7 v2 → FHIR R4 Bridge
 
-**Live demo → https://hl7-fhir-bridge.onrender.com/** (browser frontend in [`web/`](web/): `index.html`, `styles.css`, `app.js`; API docs at `/docs`). Free hosting: the first load after a quiet spell can take about a minute.
+**Live demo → https://hl7-fhir-bridge.onrender.com/** (API docs at `/docs`). Use made-up messages only.
 
 [![CI](https://github.com/Amanverma1011/hl7-fhir-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Amanverma1011/hl7-fhir-bridge/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
@@ -16,9 +16,19 @@ Connect, Rhapsody and InterSystems sit between the two. This project is a small,
 that layer.
 
 ```
- EHR / Lab system ──HL7 v2 over MLLP──▶  hl7-fhir-bridge  ──FHIR transaction──▶  FHIR server
-   (ADT, ORU)      ◀──── ACK (AA/AE/AR) ─┘   parse · map · validate             (HAPI, Azure, GCP, AWS)
+ EHR / Lab system ──HL7 v2 over MLLP──▶ listener ──▶ PostgreSQL ──▶ worker ──▶ FHIR server
+   (ADT, ORU)      ◀──── ACK after storing ──┘        queue        merge     (HAPI, Azure, GCP, AWS)
 ```
+
+**Accepted means safe.** The sender gets its ACK after the message is stored, not before. It is delivered in order for
+each patient, tried again during outages, and never lost or applied twice.
+
+**A short message does not erase a long record.** A FHIR update replaces the whole resource, so a laboratory message with
+only a name and a number would delete the patient's address. The bridge reads, merges and writes with a version check.
+
+How it works and what happens when something fails: **[Architecture](docs/ARCHITECTURE.md)**.
+
+> Not certified for clinical use. Test it with your own messages before relying on it.
 
 > All sample data in this repository is synthetic. No real patient information is used.
 
@@ -26,25 +36,20 @@ that layer.
 
 ## Features
 
-- **MLLP listener**: the TCP protocol hospitals use for HL7 v2. Handles several messages per connection and
-  frames split across packets, and sends an HL7 **ACK** for every message.
-- **REST API** (FastAPI) with interactive docs at `/docs`, plus `/health`, `/supported` and `/metrics`.
-- **CLI** to convert files, run the servers and send test messages.
-- **Dependency-free HL7 v2 parser**: custom delimiters, repetitions, components, subcomponents, escape
-  sequences (`\F\ \S\ \T\ \R\ \E\ \X..\ \.br\`), HL7 null (`""`) and any line ending.
-- **FHIR R4 transaction Bundles** with internal `urn:uuid` references between resources.
-- **Safe to replay**: resources with business identifiers use conditional updates
-  (`PUT Patient?identifier=system|value`), so re-sending a message updates records instead of duplicating them.
-- **Correct ACK behaviour**:
-  - `AA`: accepted.
-  - `AR`: rejected (bad or unsupported message). The sender should not retry.
-  - `AE`: error (missing required data, or the FHIR server is down). The sender should retry.
-- **Audit trail**: every bundle includes a `Provenance` resource linking the created resources back to the
-  source HL7 message (sender plus MSH-10 control ID).
-- **PHI-safe logging**: logs and error messages contain only the message type, control ID and outcome, never
-  patient data.
-- **Production basics**: env-based config, message size limits, a Docker image running as non-root, a
-  docker-compose stack with a HAPI FHIR server, and CI on Python 3.11–3.13.
+- **MLLP listener** with TLS, client certificates and an address list. Handles split frames, several messages per
+  connection, and messages that break off in the middle.
+- **Durable queue** in PostgreSQL: encrypted, ordered per patient, repeated messages recognised, retries with growing
+  pauses. What the FHIR server refuses is set aside, listed by `hl7fhir dead` and can be replayed.
+- **REST API** (FastAPI): convert a message, or put it into the queue. Token login.
+- **HL7 v2 parser** without dependencies: custom delimiters, repetitions, escape sequences, HL7 null (`""`), character
+  sets from MSH-18.
+- **Exact values**: `2.50` stays `2.50`, times get the right offset, what cannot be read is reported and not guessed.
+- **Late messages**: an older message can fill gaps but never overwrites newer data.
+- **ACK codes**: `AA` stored, `AR` this message type is not accepted here, `AE` something is missing or the bridge has a
+  problem; the text says which.
+- **Provenance**: every write links back to the HL7 message.
+- **Operations**: JSON logs without patient data, Prometheus metrics, `/livez` and `/readyz`, a production mode that
+  refuses unsafe settings.
 
 ## Supported messages
 
@@ -72,7 +77,7 @@ Every bundle also contains a **Provenance** resource.
 | PID-16 marital status, PID-29/30 death | `maritalStatus`, `deceasedDateTime` / `deceasedBoolean` |
 | PV1-2 patient class | `Encounter.class` (v3 ActCode: IMP, EMER, AMB, PRENC) |
 | PV1-3 location, PV1-19 visit number | `Encounter.location`, `Encounter.identifier` |
-| PV1-7/8/9/17 attending, referring, consulting, admitting | `Practitioner` + `Encounter.participant` |
+| PV1-7/8/9/17 attending, referring, consulting, admitting | `Practitioner` (only with an id) + `Encounter.participant` |
 | PV1-14 admit source, PV1-36 discharge disposition | `Encounter.hospitalization` |
 | PV1-44/45 admit / discharge time | `Encounter.period` |
 | AL1 allergy (type, code, severity, reaction) | `AllergyIntolerance` (category, criticality, reaction) |
@@ -80,6 +85,7 @@ Every bundle also contains a **Provenance** resource.
 | OBR order, OBR-25 result status | `DiagnosticReport` (status, category, issued) |
 | OBX-2/5 value (NM, SN, ST/TX/FT, CE/CWE, DT/TS, TM) | `valueQuantity`, `valueRange`, `valueRatio`, `valueString`, `valueCodeableConcept`, `valueDateTime`, `valueTime` |
 | OBX-6 units (UCUM), OBX-7 reference range, OBX-8 flags | `Quantity.unit/code`, `referenceRange`, `interpretation` |
+| OBX of type ED | `DiagnosticReport.presentedForm`, usually a PDF |
 | NTE after OBR / after OBX | `DiagnosticReport.conclusion` / `Observation.note` |
 
 Coding systems are mapped to FHIR URIs: `LN` → LOINC, `SCT` → SNOMED CT, `I10` → ICD-10, `RXNORM`, `NDC`,
@@ -125,11 +131,22 @@ hl7fhir convert samples/oru_r01.hl7
 ```
 </details>
 
-### 2. Run the MLLP listener and send a message
+### 2. Run the whole bridge
+
+With Docker, including a FHIR server:
 
 ```bash
-hl7fhir serve-mllp                         # terminal 1: listens on 127.0.0.1:2575
-hl7fhir send samples/adt_a01.hl7           # terminal 2
+docker compose up --build
+hl7fhir send samples/adt_a01.hl7
+curl "http://localhost:8080/fhir/Patient?identifier=MRN100234"
+```
+
+Or in three terminals, with any FHIR R4 server and a SQLite file as the queue:
+
+```bash
+hl7fhir serve-mllp                                            # port 2575
+FHIR_SERVER_URL=http://localhost:8080/fhir WORKERS=1 hl7fhir worker
+hl7fhir send samples/adt_a01.hl7
 ```
 
 ```
@@ -140,101 +157,91 @@ MSA|AA|MSG00001|Message accepted
 ### 3. Run the REST API
 
 ```bash
-hl7fhir serve-api                          # http://127.0.0.1:8000/docs
-curl -X POST --data-binary @samples/adt_a01.hl7 -H "Content-Type: text/plain" http://127.0.0.1:8000/convert
+hl7fhir serve-api                          # demo page at http://127.0.0.1:8000, API at /docs
+curl -X POST --data-binary @samples/adt_a01.hl7 http://127.0.0.1:8000/convert
 ```
 
 | Endpoint | Description |
 |---|---|
-| `POST /convert` | Body: raw HL7 text. Returns a FHIR `Bundle` (`application/fhir+json`). |
-| `POST /convert?forward=true` | Also posts the bundle to `FHIR_SERVER_URL` and returns the server's transaction-response. |
-| `GET /health` | Liveness and version. |
+| `POST /convert` | Returns the FHIR `Bundle`. Nothing is stored or sent. |
+| `POST /messages` | The same as MLLP: stores the message and answers with the HL7 ACK. `202`, `422` refused, `503` try again. |
 | `GET /supported` | Supported message types and trigger events. |
-| `GET /metrics` | Counts of converted, rejected and forwarded messages. |
+| `GET /livez`, `/readyz` | For the orchestrator. |
 
-Errors are returned as FHIR `OperationOutcome` resources: `422` invalid or unsupported message, `413` too
-large, `400` forwarding not configured, `502` FHIR server error.
+### Production
 
-### 4. Full stack with a real FHIR server (Docker)
+The image runs with `ENVIRONMENT=production` and refuses to start until the settings are safe. It lists what is missing.
+Three processes from one image, any number of each:
 
 ```bash
-docker compose up --build
-hl7fhir send samples/adt_a01.hl7           # goes MLLP → bridge → HAPI FHIR
-curl "http://localhost:8080/fhir/Patient?identifier=MRN100234"
+docker build -t hl7-fhir-bridge .
+docker run --env-file production.env hl7-fhir-bridge hl7fhir migrate
+docker run --env-file production.env hl7-fhir-bridge hl7fhir serve-mllp
+docker run --env-file production.env hl7-fhir-bridge hl7fhir worker
+docker run --env-file production.env hl7-fhir-bridge hl7fhir serve-api
 ```
 
-This starts a [HAPI FHIR](https://hapifhir.io/) server (port 8080), the bridge API (port 8000) and the MLLP
-listener (port 2575).
+A public demo of the page needs `ENVIRONMENT=development`, and must never see real patients.
 
 ---
 
 ## Configuration
 
-Everything is set with environment variables. Copy [.env.example](.env.example) to `.env`. No secrets are
-needed to run locally.
+[.env.example](.env.example) explains every setting. Nothing is needed to run locally.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `IDENTIFIER_SYSTEM_BASE` | `http://hospital.example.org/identifiers` | Base URI for identifier systems the sender doesn't give as an OID/URL |
-| `DEFAULT_TIMEZONE` | `+00:00` | Offset for HL7 times without a timezone (FHIR requires one) |
-| `FHIR_SERVER_URL` | (empty) | FHIR R4 base URL to forward bundles to. Empty means convert only |
-| `FHIR_AUTH_TOKEN` | (empty) | Bearer token for the FHIR server |
-| `FHIR_TIMEOUT_SECONDS` | `15` | Timeout for FHIR requests |
-| `MLLP_HOST` / `MLLP_PORT` | `127.0.0.1` / `2575` | MLLP listener address |
-| `MAX_MESSAGE_BYTES` | `1048576` | Size limit for one message |
-| `RECEIVING_APPLICATION` / `RECEIVING_FACILITY` | `HL7FHIRBRIDGE` / (empty) | MSH-3/4 of ACKs when the inbound message names no receiver |
-| `LOG_LEVEL` | `INFO` | Logging level |
-
----
+| Command | |
+|---|---|
+| `hl7fhir status` | How many messages wait, and for how long |
+| `hl7fhir dead` | Messages the FHIR server refused; `--show ID` prints one with the server's answer |
+| `hl7fhir replay ID` / `all` | Try them again |
+| `hl7fhir discard ID` | Delete one |
+| `hl7fhir new-key` | A key for `ENCRYPTION_KEYS` |
 
 ## Project structure
 
 ```
 hl7fhir/
-├── parser.py       HL7 v2 parser: delimiters, escapes, segments, field access
-├── datatypes.py    HL7 data types → FHIR (TS, CE/CWE, CX, XPN, XAD, XTN, NM)
-├── mappers.py      ADT / ORU → FHIR resources and the transaction Bundle
-├── service.py      Pipeline: parse → map → forward → ACK
-├── ack.py          HL7 ACK builder (AA / AE / AR with ERR segment)
-├── mllp.py         Async MLLP server and client
-├── fhir_client.py  Async FHIR client (bearer auth, error handling)
-├── api.py          FastAPI app
-├── config.py       Settings from environment variables
-└── __main__.py     CLI
-samples/            Synthetic ADT^A01, ADT^A03 and ORU^R01 messages
-tests/              109 tests: parser, data types, ADT, ORU, ACK, API, MLLP
+├── parser.py         HL7 v2 parser: delimiters, escapes, segments, field access
+├── datatypes.py      HL7 dates, numbers, codes and identifiers → FHIR
+├── people.py         HL7 names, addresses and phone numbers → FHIR
+├── vocabulary.py     Codes of HL7 v2 and their FHIR counterparts
+├── bundle.py         Collects resources, and says how each may be written
+├── map_patient.py    Patient, visit and doctors
+├── map_admission.py  ADT messages
+├── map_results.py    ORU messages
+├── map_values.py     Values, documents, reference ranges
+├── ack.py            HL7 ACK builder (AA / AE / AR with ERR segment)
+├── service.py        Receive one message: decode, convert, store, acknowledge
+├── inbox.py          The queue in PostgreSQL
+├── worker.py         Takes messages from the queue
+├── delivery.py       Merges a message into what the FHIR server has
+├── fhir_client.py    Talks to the FHIR server
+├── mllp.py           MLLP listener and client
+├── api.py, web/      REST API and demo page
+├── observability.py  Metrics, JSON logs, request middleware
+├── config.py         Settings and the production safety check
+└── migrations/       Database changes (Alembic)
 ```
 
 ## Testing
 
 ```bash
-pytest          # 109 tests
-ruff check .    # lint
+pytest
+ruff check . && mypy
 ```
 
-The tests cover delimiter and escape handling, timestamp precision and time zones, every supported value
-type, encounter status per trigger event, checks that every reference resolves inside the bundle,
-deterministic output, ACK structure, FHIR forwarding success and failure (using a mocked server), and a real
-MLLP socket test with split frames and several messages per connection.
+Set `TEST_DATABASE_URL` to run the queue tests on PostgreSQL as well (its tables are dropped). Set `FHIR_URL` to send
+messages the whole way into a real FHIR server; CI does this with HAPI FHIR.
 
-## Design decisions
-
-- **Conditional updates over blind creates.** Hospitals often resend HL7 messages. Matching on business
-  identifiers (MRN, visit number, lab order number) makes every message safe to process twice.
-- **Deterministic `fullUrl`s.** UUIDv5 of the identifier gives the same IDs for the same input, which makes
-  bundles easy to diff and test.
-- **Never invent data.** Units are tagged as UCUM only when the sender says so. Unknown codes keep their text
-  but get no made-up system. Values that can't be parsed are kept as strings instead of being dropped.
-- **ACK codes tell the sender what to do next.** Structurally bad messages get `AR` so they don't loop
-  forever. Temporary failures get `AE` so the sender retries.
+`tests/test_safety.py` holds the cases where data could get lost or reach the wrong patient, `tests/test_delivery.py`
+what is in the FHIR server afterwards.
 
 ## Limitations and roadmap
 
-- [ ] Batch files (FHS/BHS) and more message types (`SIU` scheduling, `ORM`/`OML` orders, `MDM` documents, `VXU` immunizations)
+- [ ] Merging patients (`ADT^A40`), more message types (`SIU`, `ORM`/`OML`, `MDM`, `VXU`) and batch files
 - [ ] Location and Organization resources (currently `Encounter.location` is display text only)
-- [ ] A dead-letter queue and retry policy for messages that fail to forward
-- [ ] TLS for MLLP and SMART Backend Services (OAuth2) auth for cloud FHIR servers
-- [ ] Validation against the FHIR R4 base profiles in CI
+- [ ] SMART Backend Services login. Until then a token file that something else renews
+- [ ] Validation against national profiles
 
 ## Standards referenced
 
